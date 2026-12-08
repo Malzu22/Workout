@@ -1,0 +1,57 @@
+name: Build Android app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install
+        run: npm ci
+
+      - name: Bake in Firebase config (optional secret FIREBASE_CONFIG_JSON)
+        env:
+          FB: ${{ secrets.FIREBASE_CONFIG_JSON }}
+        run: |
+          if [ -n "$FB" ]; then echo "export const FIREBASE_CONFIG = $FB;" > src/firebase-config.js; fi
+
+      - name: Build web app and copy into Android
+        run: npm run build && npx cap sync android
+
+      - name: Build signed APK
+        run: |
+          SDKM=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin | sort -V | tail -1)/sdkmanager
+          yes | $SDKM --licenses > /dev/null || true
+          cd android && chmod +x gradlew && ./gradlew assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk ../Workout.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Workout-apk
+          path: Workout.apk
+
+      - name: Publish as a release (download it on your phone)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Workout 1.0.${{ github.run_number }}
+          files: Workout.apk
+          body: Download Workout.apk on your Android phone and open it to install or update.
